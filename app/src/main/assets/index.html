@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Range Rover OBD2</title>
+<meta name="claude:search" content="A live OBD2 engine dashboard for a 2004 Range Rover, styled like a night-lit instrument cluster with rev counter and speedometer dials. It connects to an ELM327 adapter to show fuel trims, oxygen sensors, trouble codes, freeze frame and emissions readiness, and has a demo mode with simulated data. Also called a car scanner or OBD reader.">
+<meta name="description" content="Live OBD2 dashboard for a 2004 Range Rover (L322). Connects to an ELM327 adapter over Bluetooth LE or USB.">
+<script>if(window.AndroidOBD)document.documentElement.classList.add('in-app')</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a calm instrument cluster you can read at arm's length in a cabin.
+   IDEA: the L322's night-lit dials and centre info display.
+   PICTURE: two large dials (rev counter, speedometer) with a warning-light column between.
+   COLOUR+TYPE: graphite ground, cool white, cyan backlight, amber/red only for warnings; Barlow Semi Condensed.
+   LAYOUT: cluster first, then panels in a responsive grid that stacks on phones. */
+:root{--bg:#0d1013;--panel:#161a1f;--line:#262c33;--ink:#eef2f5;--mute:#8d98a4;--glow:#56c8ff;--ok:#3fd18b;--warn:#ffb020;--bad:#ff5252}
+*{box-sizing:border-box;min-width:0}
+html{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+h1,h2,h3,.cond{font-family:"Barlow Semi Condensed",Barlow,system-ui,sans-serif}
+h2{font-size:20px;font-weight:600;margin:0 0 12px;letter-spacing:.01em}
+button,select{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#1d232a;color:var(--ink);padding:0 16px;cursor:pointer}
+button:hover:not(:disabled){border-color:#3a434d}
+button:focus-visible,select:focus-visible{outline:2px solid var(--glow);outline-offset:2px}
+button:disabled{opacity:.4;cursor:not-allowed}
+button.pri{background:var(--glow);color:#04121b;border-color:var(--glow);font-weight:600}
+button.danger{color:var(--bad);border-color:#5a2a2a}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,14px)}
+.muted{color:var(--mute)}
+html.in-app .web-only,html:not(.in-app) .app-only{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{padding:18px 0 10px;border-bottom:1px solid var(--line)}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:clamp(24px,4vw,34px);line-height:1.05;margin:0;font-weight:700}
+h1 small{display:block;font-size:15px;font-weight:500;color:var(--mute);margin-top:4px;font-family:Barlow,system-ui,sans-serif}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#1a1f25;border:1px solid var(--line);font-size:14px;white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mute)}
+.pill.on .dot{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.pill.busy .dot{background:var(--warn)}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.controls label{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px}
+#envNote{margin:12px 0 0;font-size:14px;color:var(--warn)}
+#err{display:none;margin-top:12px;padding:12px 14px;border-radius:10px;background:#2a1517;border:1px solid #5a2a2a;color:#ffd6d6;font-size:15px}
+</style>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>Range Rover OBD2<small>2004 L322 · 4.4 V8 · live engine data</small></h1>
+      <span class="pill" id="status"><span class="dot"></span><span id="statusText">Not connected</span></span>
+    </div>
+    <div class="controls">
+      <button class="pri" id="btBle">Connect Bluetooth</button>
+      <button id="btUsb" class="web-only">Connect USB</button>
+      <label class="web-only">Baud <select id="baud"><option>38400</option><option>115200</option><option>9600</option><option>500000</option></select></label>
+      <button id="btDemo">Demo mode</button>
+      <button id="btDisc" disabled>Disconnect</button>
+      <button id="btUnits">Units: km/h · °C</button>
+    </div>
+    <p id="envNote" hidden></p>
+    <div id="err" role="alert"></div>
+  </div>
+</header>
+
+<style>
+.cluster{display:grid;grid-template-columns:minmax(0,1fr) 150px minmax(0,1fr);gap:12px;align-items:center;padding:22px 0 10px}
+.dial svg{width:100%;height:auto;display:block;max-width:440px;margin:0 auto}
+.g-track{fill:none;stroke:#262c33;stroke-width:6}
+.g-red{fill:none;stroke:var(--bad);stroke-width:6}
+.g-maj{stroke:var(--ink);stroke-width:2.2}
+.g-min{stroke:#59636e;stroke-width:1.2}
+.g-num{fill:#c9d2da;font:600 12px "Barlow Semi Condensed",sans-serif;text-anchor:middle;dominant-baseline:middle}
+.needle line{stroke:var(--glow);stroke-width:3.5;stroke-linecap:round;filter:drop-shadow(0 0 3px rgba(86,200,255,.7))}
+.needle{transform-origin:100px 100px;transform-box:view-box;transition:transform .3s ease-out}
+.g-hub{fill:#0d1013;stroke:var(--glow);stroke-width:2}
+.g-val{fill:var(--ink);font:700 24px "Barlow Semi Condensed",sans-serif;text-anchor:middle}
+.g-unit{fill:var(--mute);font:500 11px Barlow,sans-serif;text-anchor:middle}
+.mid{display:flex;flex-direction:column;gap:10px;align-items:stretch;text-align:center}
+.lamp{border:1px solid var(--line);border-radius:12px;padding:10px 6px;background:var(--panel)}
+.lamp svg{width:40px;height:30px;display:block;margin:0 auto 4px}
+.lamp .lbl{font-size:13px;color:var(--mute)}
+.lamp b{display:block;font:600 20px "Barlow Semi Condensed",sans-serif;white-space:nowrap}
+#mil svg path{fill:#39414a}
+#mil.lit svg path{fill:var(--warn);filter:drop-shadow(0 0 6px var(--warn))}
+#mil.lit b{color:var(--warn)}
+@media(max-width:700px){.cluster{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.mid{grid-column:1/-1;order:3;flex-direction:row}.mid .lamp{flex:1}}
+</style>
+<main class="wrap">
+<section class="cluster" aria-label="Instrument cluster">
+  <div class="dial" id="gRpm"></div>
+  <div class="mid">
+    <div class="lamp" id="mil"><svg viewBox="0 0 40 30" aria-hidden="true"><path d="M8 9h6V6h10v3h4l3 3h3v-2h3v12h-3v-2h-3l-3 4H12l-4-4H5v4H2V12h3v-3z"/></svg><span class="lbl">Check engine</span><b id="milTxt">—</b></div>
+    <div class="lamp"><span class="lbl">Battery</span><b id="volt">—</b></div>
+    <div class="lamp"><span class="lbl">Coolant</span><b id="coolMid">—</b></div>
+  </div>
+  <div class="dial" id="gSpd"></div>
+</section>
+
+<style>
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:8px 0 22px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.tile .lbl{font-size:13px;color:var(--mute)}
+.tile b{display:block;font:600 26px/1.15 "Barlow Semi Condensed",sans-serif;white-space:nowrap}
+.tile b small{font-size:14px;color:var(--mute);font-weight:500;margin-left:3px}
+.tile.na b{color:#4a535d;font-size:16px;font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+@media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:10px;align-items:center;margin:8px 0;font-size:15px}
+.bar .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.track{position:relative;height:12px;background:#0f1216;border-radius:6px;overflow:hidden}
+.track.c::after{content:"";position:absolute;left:50%;top:-2px;bottom:-2px;width:1px;background:#4a535d}
+.fill{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--glow);transition:all .3s}
+.hint{font-size:14px;color:var(--mute);margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line)}
+.hint.warn{color:var(--warn)}
+</style>
+<section class="tiles" id="tiles" aria-label="Engine readings"></section>
+
+<section class="grid">
+  <div class="card">
+    <h2>Fuel trims</h2>
+    <div id="trims"></div>
+    <p class="hint" id="trimHint">Fuel trims show how much the engine computer is adding (+) or removing (−) fuel. Within ±10% is normal.</p>
+  </div>
+  <div class="card">
+    <h2>Oxygen sensors</h2>
+    <div id="o2"><p class="muted">Connect to see which sensors your engine reports.</p></div>
+    <p class="hint">Upstream sensors (S1) should swing quickly between about 0.1 and 0.9 V once warm. Downstream sensors (S2) should stay fairly steady.</p>
+  </div>
+</section>
+
+<style>
+.chartHead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.chartHead h2{margin:0}
+.fig{position:relative;height:260px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+</style>
+<section class="card" style="margin-bottom:14px">
+  <div class="chartHead">
+    <h2>Live graph · last 60 s</h2>
+    <div class="row">
+      <select id="series" aria-label="Value to graph"></select>
+      <button id="btRec">Start recording</button>
+      <button id="btCsv" disabled>Save CSV</button>
+      <button id="btCopy" disabled>Copy CSV</button>
+    </div>
+  </div>
+  <div class="fig"><canvas id="chart"></canvas></div>
+  <p class="muted" id="recInfo" style="font-size:14px;margin:8px 0 0">Recording saves every reading to a spreadsheet file you can share with a mechanic.</p>
+</section>
+
+<style>
+.codes{list-style:none;margin:0;padding:0}
+.codes li{display:grid;grid-template-columns:5.2em minmax(0,1fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.codes li:last-child{border-bottom:0}
+.codes code{font:700 18px "Barlow Semi Condensed",sans-serif;color:var(--warn)}
+.codes .pend code{color:#ffd27a}
+.codes small{display:block;color:var(--mute);font-size:13px}
+.mon{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font-size:15px}
+.mon span:nth-child(even){text-align:right;white-space:nowrap}
+.ok{color:var(--ok)}.inc{color:var(--warn)}
+dl.info{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:6px 12px;margin:0;font-size:15px}
+dl.info dt{color:var(--mute)}dl.info dd{margin:0;overflow-wrap:anywhere}
+</style>
+<section class="grid">
+  <div class="card">
+    <h2>Trouble codes</h2>
+    <div class="row" style="margin-bottom:10px">
+      <button id="btCodes" disabled>Read codes</button>
+      <button id="btFreeze" disabled>Freeze frame</button>
+      <button id="btClear" class="danger" disabled>Clear codes</button>
+    </div>
+    <div id="codes"><p class="muted">Connect, then tap “Read codes”. Stored codes turn on the check-engine light. Pending codes are faults seen once that haven’t been confirmed yet.</p></div>
+    <div id="freeze"></div>
+  </div>
+  <div class="card">
+    <h2>Emissions readiness</h2>
+    <div id="ready"><p class="muted">Shows whether the engine’s self-tests have finished. Inspection stations check this. Monitors reset to “incomplete” after codes are cleared or the battery is disconnected.</p></div>
+    <h2 style="margin-top:20px">Vehicle &amp; adapter</h2>
+    <dl class="info" id="info"><dt>VIN</dt><dd>—</dd><dt>Protocol</dt><dd>—</dd><dt>Adapter</dt><dd>—</dd><dt>PIDs supported</dt><dd>—</dd></dl>
+  </div>
+</section>
+
+<style>
+.help{font-size:15px}
+.help h3{font-size:17px;margin:16px 0 6px}
+.help ul{margin:0;padding-left:20px}
+.help li{margin:4px 0}
+pre#log{background:#0a0c0e;border:1px solid var(--line);border-radius:10px;padding:10px;max-height:260px;overflow:auto;font-size:12.5px;color:#a8b3bd;white-space:pre-wrap;overflow-wrap:anywhere}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:10}
+.modal.open{display:flex}
+.modal .box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;max-width:440px}
+.modal h3{margin:0 0 8px;font-size:20px}
+footer{padding:20px 0 40px;font-size:13px;color:var(--mute)}
+</style>
+<section class="card help" style="margin-bottom:14px">
+  <h2>Setup</h2>
+  <details open>
+    <summary>What you need and how to connect</summary>
+    <ul class="app-only">
+      <li><b>Adapter:</b> any ELM327-compatible Bluetooth OBD2 adapter works in this app, both the older “classic” ones that pair with a PIN and the newer Bluetooth LE ones (for example Vgate iCar Pro, Veepeak OBDCheck or OBDLink CX).</li>
+      <li><b>Port:</b> the OBD2 socket on the L322 is under the dash on the driver’s side, above the pedals.</li>
+      <li><b>Ignition:</b> turn the key to position II (dash lights on) or start the engine before connecting. The first connection can take around 10 seconds while the adapter finds the protocol.</li>
+      <li><b>Classic adapters:</b> pair it once in Android’s Bluetooth settings first (the PIN is usually 1234 or 0000), or tap “Pair an adapter” in the list that opens. After that, tap “Connect Bluetooth” and pick it from the paired devices.</li>
+      <li><b>Bluetooth LE adapters:</b> don’t pair them. Tap “Connect Bluetooth” and pick the adapter when it appears in the list.</li>
+      <li><b>Permission:</b> allow “Nearby devices” when Android asks. The app only uses it to find your adapter. The screen stays on while the app is open.</li>
+    </ul>
+    <ul class="web-only">
+      <li><b>Adapter:</b> an ELM327-compatible OBD2 adapter. For phones it must be <b>Bluetooth LE (BLE / “Bluetooth 4.0”)</b>, for example a Vgate iCar Pro BLE, Veepeak OBDCheck BLE or OBDLink CX. Older “classic Bluetooth” adapters that pair in phone settings with a PIN can’t be used from a web page. For a laptop, a USB ELM327 cable works too.</li>
+      <li><b>Port:</b> the OBD2 socket on the L322 is under the dash on the driver’s side, above the pedals.</li>
+      <li><b>Ignition:</b> turn the key to position II (dash lights on) or start the engine before connecting. The first connection can take around 10 seconds while the adapter finds the protocol.</li>
+      <li><b>Browser:</b> Chrome on Android, or Chrome / Edge on a Windows, Mac, Linux or ChromeOS computer. iPhone browsers (Safari and Chrome) don’t support Bluetooth for web pages. On iPhone, use the free Bluefy browser.</li>
+      <li><b>Bluetooth:</b> don’t pair the adapter in your phone’s Bluetooth settings. Tap “Connect Bluetooth” here and pick it from the list. Location permission may also need to be on in Android.</li>
+    </ul>
+  </details>
+  <details>
+    <summary>What this can’t read on a 2004 Range Rover</summary>
+    <p>Standard OBD2 only covers the engine and emissions systems. These systems need a Land Rover-specific tool (for example GAP IIDTool or Nanocom): air suspension (EAS), the ZF transmission’s own fault codes, ABS and traction control, the body computer, airbags, and the dash messages. If you see P0700, the transmission module has stored its own code and you need one of those tools to read it.</p>
+  </details>
+  <details>
+    <summary>Raw adapter log (for troubleshooting)</summary>
+    <pre id="log">No traffic yet.</pre>
+  </details>
+</section>
+<footer>Readings come straight from the engine computer through your adapter. Use them to help with diagnosis, not as a replacement for a mechanic. Don’t use the dashboard while driving. Demo mode shows simulated data.</footer>
+</main>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+  <div class="box">
+    <h3 id="mTitle">Clear trouble codes?</h3>
+    <p>This turns off the check-engine light and erases stored codes and freeze-frame data. It also resets the emissions readiness monitors, so the car won’t pass an emissions inspection until it has been driven through its self-tests again. It doesn’t fix the underlying problem.</p>
+    <p class="muted" style="font-size:14px">Best done with the ignition on and the engine off.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button id="mCancel">Cancel</button>
+      <button id="mOk" class="danger">Clear codes</button>
+    </div>
+  </div>
+</div>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const hex=n=>n.toString(16).toUpperCase().padStart(2,'0');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- PID definitions (SAE J1979 mode 01) ---------- */
+const pct=b=>b[0]*100/255, trim=b=>(b[0]-128)*100/128, o2v=b=>b[0]/200;
+const PIDS={
+  '04':{n:'Engine load',u:'%',f:pct,d:0},
+  '05':{n:'Coolant temp',t:'temp',f:b=>b[0]-40},
+  '06':{n:'Short trim B1',u:'%',f:trim,d:1},
+  '07':{n:'Long trim B1',u:'%',f:trim,d:1},
+  '08':{n:'Short trim B2',u:'%',f:trim,d:1},
+  '09':{n:'Long trim B2',u:'%',f:trim,d:1},
+  '0A':{n:'Fuel pressure',u:'kPa',f:b=>b[0]*3,d:0},
+  '0B':{n:'Manifold pressure',u:'kPa',f:b=>b[0],d:0},
+  '0C':{n:'RPM',u:'rpm',f:b=>(b[0]*256+b[1])/4,d:0},
+  '0D':{n:'Speed',t:'speed',f:b=>b[0]},
+  '0E':{n:'Timing advance',u:'°',f:b=>b[0]/2-64,d:1},
+  '0F':{n:'Intake air temp',t:'temp',f:b=>b[0]-40},
+  '10':{n:'Mass airflow',u:'g/s',f:b=>(b[0]*256+b[1])/100,d:1},
+  '11':{n:'Throttle',u:'%',f:pct,d:0},
+  '1F':{n:'Run time',u:'s',f:b=>b[0]*256+b[1],d:0},
+  '2F':{n:'Fuel level',u:'%',f:pct,d:0},
+  '42':{n:'ECU voltage',u:'V',f:b=>(b[0]*256+b[1])/1000,d:1},
+  '46':{n:'Outside air temp',t:'temp',f:b=>b[0]-40}
+};
+const O2NAME=['B1 S1','B1 S2','B1 S3','B1 S4','B2 S1','B2 S2','B2 S3','B2 S4'];
+for(let i=0;i<8;i++)PIDS[hex(0x14+i)]={n:'O2 '+O2NAME[i],u:'V',f:o2v,d:2,o2:true};
+const TILE_IDS=['0F','04','11','10','0E','0B','2F','46','1F'];
+const FAST=['0C','0D','11','04'];
+const PROTO={'1':'SAE J1850 PWM','2':'SAE J1850 VPW','3':'ISO 9141-2','4':'ISO 14230-4 KWP (5-baud init)','5':'ISO 14230-4 KWP (fast init)','6':'ISO 15765-4 CAN 11-bit 500k','7':'ISO 15765-4 CAN 29-bit 500k','8':'ISO 15765-4 CAN 11-bit 250k','9':'ISO 15765-4 CAN 29-bit 250k','A':'SAE J1939'};
+
+/* ---------- Generic SAE code descriptions ---------- */
+const DTC={P0100:'Mass airflow (MAF) sensor circuit',P0101:'MAF sensor range/performance',P0102:'MAF sensor low input',P0103:'MAF sensor high input',P0110:'Intake air temp sensor circuit',P0112:'Intake air temp sensor low input',P0113:'Intake air temp sensor high input',P0115:'Coolant temp sensor circuit',P0116:'Coolant temp sensor range/performance',P0117:'Coolant temp sensor low input',P0118:'Coolant temp sensor high input',P0120:'Throttle position sensor circuit',P0125:'Coolant too cold for closed-loop fuel control',P0128:'Coolant below thermostat temperature (thermostat)',P0130:'O2 sensor circuit (bank 1 sensor 1)',P0131:'O2 sensor low voltage (B1 S1)',P0132:'O2 sensor high voltage (B1 S1)',P0133:'O2 sensor slow response (B1 S1)',P0134:'O2 sensor no activity (B1 S1)',P0135:'O2 sensor heater circuit (B1 S1)',P0136:'O2 sensor circuit (B1 S2)',P0141:'O2 sensor heater circuit (B1 S2)',P0150:'O2 sensor circuit (B2 S1)',P0153:'O2 sensor slow response (B2 S1)',P0155:'O2 sensor heater circuit (B2 S1)',P0156:'O2 sensor circuit (B2 S2)',P0161:'O2 sensor heater circuit (B2 S2)',P0171:'System too lean (bank 1)',P0172:'System too rich (bank 1)',P0174:'System too lean (bank 2)',P0175:'System too rich (bank 2)',P0300:'Random/multiple cylinder misfire',P0335:'Crankshaft position sensor circuit',P0340:'Camshaft position sensor circuit',P0410:'Secondary air injection system',P0411:'Secondary air injection incorrect flow',P0420:'Catalyst efficiency below threshold (bank 1)',P0430:'Catalyst efficiency below threshold (bank 2)',P0440:'EVAP system malfunction',P0441:'EVAP incorrect purge flow',P0442:'EVAP small leak detected',P0455:'EVAP large leak detected',P0456:'EVAP very small leak detected',P0500:'Vehicle speed sensor',P0505:'Idle control system',P0560:'System voltage',P0700:'Transmission control system fault — read the transmission module with a Land Rover tool',P0705:'Transmission range sensor circuit',P0715:'Transmission input/turbine speed sensor',P0730:'Incorrect gear ratio',P0740:'Torque converter clutch circuit'};
+for(let c=1;c<=8;c++)DTC['P030'+c]='Cylinder '+c+' misfire detected';
+const dtcText=c=>DTC[c]||(c[1]==='1'?'Manufacturer-specific code (look up for Land Rover)':'Not in the built-in list. Look up this code.');
+
+/* ---------- State ---------- */
+const S={conn:null,connected:false,polling:false,isCAN:false,sup:new Set(),o2:[],vals:{},hist:{},volt:null,mil:null,rec:false,log:[],units:{speed:'kmh',temp:'c'},plan:{fast:[],slow:[]}};
+try{const u=JSON.parse(localStorage.getItem('rr-obd-units'));if(u&&u.speed)S.units=u}catch(e){}
+const supHex=h=>S.sup.has(parseInt(h,16));
+
+/* ---------- Raw log ---------- */
+const logLines=[];
+function logLine(t){logLines.push(t);if(logLines.length>300)logLines.shift();const el=$('#log');el.textContent=logLines.join('\n');el.scrollTop=el.scrollHeight}
+
+/* ---------- ELM327 link: one command at a time, response ends with '>' ---------- */
+let rx='',pending=null,chain=Promise.resolve();
+function onData(t){
+  rx+=t;
+  if(pending&&rx.includes('>')){
+    const i=rx.indexOf('>'),r=rx.slice(0,i);rx=rx.slice(i+1);
+    const p=pending;pending=null;clearTimeout(p.timer);p.resolve(r);
+  }
+}
+function rawSend(cmd,timeout){
+  return new Promise((resolve,reject)=>{
+    if(!S.conn)return reject(new Error('Not connected'));
+    rx='';
+    pending={resolve,timer:setTimeout(()=>{pending=null;reject(new Error('No reply to '+cmd))},timeout)};
+    logLine('> '+cmd);
+    Promise.resolve(S.conn.write(cmd+'\r')).catch(e=>{if(pending){clearTimeout(pending.timer);pending=null}reject(e)});
+  });
+}
+function clean(r,cmd){
+  return r.replace(/\r/g,'\n').split('\n').map(s=>s.trim().toUpperCase())
+    .filter(s=>s&&s!==cmd&&!/^SEARCHING/.test(s)&&!/^BUS INIT/.test(s)).join('\n');
+}
+function send(cmd,timeout=3000){
+  const p=chain.then(()=>rawSend(cmd,timeout)).then(r=>{const c=clean(r,cmd);logLine('< '+(c.replace(/\n/g,' | ')||'(empty)'));return c});
+  chain=p.catch(()=>{});
+  return p;
+}
+const lines=r=>r.split('\n').map(l=>l.replace(/\s/g,'')).filter(Boolean);
+const bytes=h=>{const o=[];for(let i=0;i+2<=h.length;i+=2)o.push(parseInt(h.slice(i,i+2),16));return o.filter(n=>!isNaN(n))};
+function parse01(r,pid){for(const l of lines(r))if(l.startsWith('41'+pid))return bytes(l.slice(4));return null}
+
+/* ---------- Transports ---------- */
+async function connectBLE(){
+  const SVC=[0xfff0,0xffe0,0x18f0,'e7810a71-73ae-499d-8c15-faa9aef0c3f2'];
+  const dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SVC});
+  setStatus('Connecting to '+(dev.name||'adapter')+'…','busy');
+  const gatt=await dev.gatt.connect();
+  let nC=null,wC=null;
+  for(const s of await gatt.getPrimaryServices()){
+    let n=null,w=null;
+    for(const c of await s.getCharacteristics()){
+      if(!n&&(c.properties.notify||c.properties.indicate))n=c;
+      if(!w&&(c.properties.write||c.properties.writeWithoutResponse))w=c;
+    }
+    if(n&&w){nC=n;wC=w;break}
+  }
+  if(!nC)throw new Error('This Bluetooth device doesn’t look like an OBD2 adapter (no serial service found).');
+  const dec=new TextDecoder(),enc=new TextEncoder();
+  await nC.startNotifications();
+  nC.addEventListener('characteristicvaluechanged',e=>onData(dec.decode(e.target.value)));
+  dev.addEventListener('gattserverdisconnected',()=>lostLink('The Bluetooth adapter disconnected.'));
+  return {name:dev.name||'Bluetooth adapter',
+    async write(s){const b=enc.encode(s);for(let i=0;i<b.length;i+=20){const ch=b.slice(i,i+20);if(wC.properties.writeWithoutResponse)await wC.writeValueWithoutResponse(ch);else await wC.writeValue(ch)}},
+    async close(){try{dev.gatt.disconnect()}catch(e){}}};
+}
+async function connectUSB(){
+  const port=await navigator.serial.requestPort();
+  await port.open({baudRate:+$('#baud').value});
+  const reader=port.readable.getReader(),writer=port.writable.getWriter(),dec=new TextDecoder(),enc=new TextEncoder();
+  let alive=true;
+  (async()=>{try{while(alive){const {value,done}=await reader.read();if(done)break;onData(dec.decode(value))}}catch(e){}if(alive)lostLink('The USB adapter disconnected.')})();
+  return {name:'USB adapter',write:s=>writer.write(enc.encode(s)),
+    async close(){alive=false;try{await reader.cancel()}catch(e){}try{reader.releaseLock();writer.releaseLock();await port.close()}catch(e){}}};
+}
+
+/* ---------- Android app: Bluetooth handled natively (classic SPP or BLE) ---------- */
+const APP=!!window.AndroidOBD;
+let nat=null;
+window.obdNative={
+  onStatus(m){if(nat)setStatus(m,'busy')},
+  onConnected(name){if(!nat)return;const n=nat;nat=null;n.resolve({name,write:s=>window.AndroidOBD.write(s),close(){window.AndroidOBD.disconnect()}})},
+  onData(t){onData(t)},
+  onClosed(r){if(nat){const n=nat;nat=null;n.reject(new Error(r))}else lostLink(r)},
+  onPickerClosed(){if(!nat)return;const n=nat;nat=null;const e=new Error('');e.name='NotFoundError';n.reject(e)},
+  onShareError(m){$('#recInfo').textContent='Couldn’t share the recording: '+m}
+};
+function connectNative(){return new Promise((resolve,reject)=>{nat={resolve,reject};window.AndroidOBD.connect()})}
+
+/* ---------- Demo vehicle: a simulated ELM327 on ISO 9141-2 ---------- */
+function demoLink(){
+  let stored=['0171','0174'],pend=['0300'];
+  const t0=performance.now(),rnd=(a)=>(Math.random()-.5)*a;
+  const enc2=v=>{const n=Math.max(0,Math.min(65535,Math.round(v)));return hex(n>>8)+hex(n&255)};
+  const enc1=v=>hex(Math.max(0,Math.min(255,Math.round(v))));
+  const supList=[0x01,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0C,0x0D,0x0E,0x0F,0x10,0x11,0x13,0x14,0x15,0x18,0x19,0x1C];
+  const bitmap=base=>{const b=[0,0,0,0];for(const p of supList){const i=p-base-1;if(i>=0&&i<32)b[i>>3]|=0x80>>(i&7)}return b.map(hex).join('')};
+  function sim(){
+    const t=(performance.now()-t0)/1000,spd=Math.max(0,55+35*Math.sin(t/14)+rnd(2));
+    const thr=Math.max(4,14+22*Math.cos(t/14)+rnd(3)),rpm=700+spd*26+thr*12+rnd(40);
+    return {t,spd,thr,rpm,load:18+thr*0.9,cool:Math.min(91,62+t*0.6)+rnd(.6),iat:21+rnd(.6),maf:3.5+rpm/260*(0.4+thr/60),
+      adv:12+spd/8+rnd(1),s1:3+4*Math.sin(t*1.3)+rnd(2),l1:12.5,s2:2+4*Math.sin(t*1.1+1)+rnd(2),l2:11.7,
+      o1:0.45+0.4*Math.sin(t*7),o2:0.66+rnd(.03),o3:0.45+0.4*Math.sin(t*6.3+2),o4:0.68+rnd(.03)};
+  }
+  const tv=v=>enc1(v*128/100+128);
+  function reply(c){
+    if(c==='ATZ')return 'ELM327 v1.5';
+    if(c==='ATRV')return (13.9+rnd(.2)).toFixed(1)+'V';
+    if(c==='ATDPN')return 'A3';
+    if(c.startsWith('AT'))return 'OK';
+    if(c==='0100')return '4100'+bitmap(0);
+    if(c==='0120'||c==='0140')return 'NO DATA';
+    if(c==='03'||c==='07'){const a=c==='03'?stored:pend,m=c==='03'?'43':'47';if(!a.length)return m+'000000000000';let out=[];for(let i=0;i<a.length;i+=3)out.push(m+(a.slice(i,i+3).concat(['0000','0000'])).slice(0,3).join(''));return out.join('\r')}
+    if(c==='04'){stored=[];pend=[];return '44'}
+    if(c==='0902'){const v='SALMF11464A000000',h=s=>[...s].map(ch=>hex(ch.charCodeAt(0))).join(''),r=['490201000000'+h(v[0])];for(let i=1,q=2;i<17;i+=4,q++)r.push('4902'+hex(q)+h(v.slice(i,i+4)));return r.join('\r')}
+    if(c==='020200')return stored.length?'420200'+stored[0]:'4202000000';
+    const s=sim();
+    const val={'01':(stored.length?enc1(0x80|stored.length):'00')+'07'+'6D'+'04','04':enc1(s.load*2.55),'05':enc1(s.cool+40),'06':tv(s.s1),'07':tv(s.l1),'08':tv(s.s2),'09':tv(s.l2),'0C':enc2(s.rpm*4),'0D':enc1(s.spd),'0E':enc1((s.adv+64)*2),'0F':enc1(s.iat+40),'10':enc2(s.maf*100),'11':enc1(s.thr*2.55),'13':'33','14':enc1(s.o1*200)+'FF','15':enc1(s.o2*200)+'FF','18':enc1(s.o3*200)+'FF','19':enc1(s.o4*200)+'FF','1C':'01'};
+    if(c.length===4&&c.startsWith('01')&&val[c.slice(2)])return '41'+c.slice(2)+val[c.slice(2)];
+    if(c.length===6&&c.startsWith('02')&&c.endsWith('00')&&stored.length){const p=c.slice(2,4);const frz={'0C':enc2(2140*4),'0D':enc1(72),'05':enc1(88+40),'04':enc1(41*2.55),'06':tv(9.4),'07':tv(13.3),'08':tv(8.6),'09':tv(12.5),'11':enc1(19*2.55),'0F':enc1(17+40),'10':enc2(1260)};if(frz[p])return '42'+p+'00'+frz[p]}
+    return 'NO DATA';
+  }
+  return {name:'Demo vehicle',demo:true,write(s){const c=s.trim().toUpperCase().replace(/\s/g,'');setTimeout(()=>onData(reply(c)+'\r\r>'),20+Math.random()*30)},close(){}};
+}
+
+/* ---------- Connection lifecycle ---------- */
+function setStatus(t,cls){$('#statusText').textContent=t;$('#status').className='pill'+(cls?' '+cls:'')}
+function showErr(m){const e=$('#err');if(!m){e.style.display='none';return}e.textContent=m;e.style.display='block'}
+function setButtons(){
+  const c=S.connected;
+  $('#btBle').disabled=c||!(APP||'bluetooth' in navigator);$('#btUsb').disabled=c||!('serial' in navigator);$('#btDemo').disabled=c;$('#btDisc').disabled=!c;
+  for(const id of ['#btCodes','#btFreeze','#btClear'])$(id).disabled=!c;
+}
+async function connect(kind){
+  showErr('');
+  try{
+    setStatus('Choose your adapter…','busy');
+    S.conn=kind==='ble'?await (APP?connectNative():connectBLE()):kind==='usb'?await connectUSB():demoLink();
+    S.connected=true;setButtons();
+    await init();
+    S.polling=true;setStatus('Live · '+S.conn.name,'on');
+    pollLoop();
+    readCodes();
+  }catch(e){
+    const msg=e&&e.name==='NotFoundError'?'':e&&e.name==='SecurityError'?'This viewer blocks Bluetooth and USB. Demo mode works here. For live data, open the dashboard file from a web link in Bluefy (iPhone) or Chrome.':(e&&e.message)||String(e);
+    await disconnect();
+    if(msg)showErr(msg);
+  }
+}
+async function disconnect(){
+  S.connected=false;S.polling=false;
+  if(pending){clearTimeout(pending.timer);pending=null}
+  const c=S.conn;S.conn=null;
+  if(c)try{await c.close()}catch(e){}
+  setStatus('Not connected');setButtons();
+}
+function lostLink(msg){if(S.connected){disconnect();showErr(msg)}}
+
+async function init(){
+  setStatus('Resetting adapter…','busy');
+  let r;
+  try{r=await send('ATZ',5000)}catch(e){r=await send('ATZ',5000)}
+  await sleep(300);
+  const ver=(r.match(/ELM327[^\n]*/)||[r.split('\n').pop()||'ELM327'])[0];
+  for(const c of ['ATE0','ATL0','ATS0','ATH0','ATAT1','ATSP0'])await send(c);
+  setStatus('Contacting engine computer… (up to 15 s)','busy');
+  r=await send('0100',20000);
+  if(!lines(r).some(l=>l.startsWith('4100')))throw new Error('The adapter couldn’t reach the engine computer ('+(r||'no reply')+'). Turn the key to position II or start the engine, check the adapter is pushed fully into the port, then try again.');
+  S.sup=new Set();addBitmap(r,0);
+  if(S.sup.has(0x20)){addBitmap(await send('0120',5000),0x20);if(S.sup.has(0x40))addBitmap(await send('0140',5000),0x40)}
+  const dp=(await send('ATDPN')).replace(/[^0-9A-F]/g,'').replace(/^A(?=.)/,'');
+  S.isCAN=['6','7','8','9'].includes(dp);
+  S.o2=[];
+  if(S.sup.has(0x13)){const b=parse01(await send('0113'),'13');if(b)for(let i=0;i<8;i++)if(b[0]&(1<<i)&&S.sup.has(0x14+i))S.o2.push(hex(0x14+i))}
+  else for(let i=0;i<8;i++)if(S.sup.has(0x14+i))S.o2.push(hex(0x14+i));
+  let vin='Not reported (common on 2004 models)';
+  try{const v=parseVIN(await send('0902',6000));if(v)vin=v}catch(e){}
+  S.plan.fast=FAST.filter(supHex);
+  S.plan.slow=Object.keys(PIDS).filter(p=>supHex(p)&&!FAST.includes(p)&&(!PIDS[p].o2||S.o2.includes(p)));
+  S.vals={};S.hist={};
+  $('#info').innerHTML=`<dt>VIN</dt><dd>${esc(vin)}</dd><dt>Protocol</dt><dd>${esc(PROTO[dp]||'Unknown ('+dp+')')}</dd><dt>Adapter</dt><dd>${esc(S.conn.name)} · ${esc(ver)}</dd><dt>PIDs supported</dt><dd>${S.sup.size} (polling ${S.plan.fast.length+S.plan.slow.length})</dd>`;
+  buildTiles();buildO2();buildSeries();
+  await readStatus();
+}
+function addBitmap(r,base){
+  for(const l of lines(r)){
+    if(!l.startsWith('41'+hex(base)))continue;
+    const b=bytes(l.slice(4)).slice(0,4);
+    b.forEach((v,j)=>{for(let k=0;k<8;k++)if(v&(0x80>>k))S.sup.add(base+j*8+k+1)});
+  }
+}
+function parseVIN(r){
+  let ls=lines(r),data='';
+  if(ls.some(l=>/^[0-9A-F]:/.test(l))){const j=ls.filter(l=>/^[0-9A-F]:/.test(l)).map(l=>l.slice(2)).join('');const i=j.indexOf('4902');if(i>=0)data=j.slice(i+6)}
+  else for(const l of ls)if(l.startsWith('4902'))data+=l.slice(6);
+  const s=bytes(data).map(n=>String.fromCharCode(n)).join('').replace(/[^A-HJ-NPR-Z0-9]/g,'');
+  return s.length>=17?s.slice(-17):null;
+}
+
+/* ---------- Polling ---------- */
+let errCount=0;
+async function readPid(p){
+  try{
+    const b=parse01(await send('01'+p),p);
+    if(b&&b.length){const v=PIDS[p].f(b);S.vals[p]=v;pushHist(p,v)}
+    errCount=0;
+  }catch(e){
+    if(!S.connected)throw e;
+    if(++errCount>=6){lostLink('The adapter stopped responding. Check the ignition is on and reconnect.');throw e}
+  }
+}
+async function readVolt(){
+  try{const m=(await send('ATRV')).match(/(\d+(\.\d+)?)V/);if(m){S.volt=+m[1];pushHist('volt',S.volt)}}catch(e){}
+}
+async function readStatus(){
+  try{
+    const b=parse01(await send('0101'),'01');
+    if(!b||b.length<4)return;
+    S.mil={on:!!(b[0]&0x80),n:b[0]&0x7F};
+    const cont=[['Misfire',0],['Fuel system',1],['Components',2]],nc=['Catalyst','Heated catalyst','EVAP system','Secondary air','A/C refrigerant','O2 sensors','O2 sensor heaters','EGR'];
+    let h='';
+    for(const [n,i] of cont)if(b[1]&(1<<i))h+=row(n,!(b[1]&(1<<(i+4))));
+    if(!(b[1]&0x08))nc.forEach((n,i)=>{if(b[2]&(1<<i))h+=row(n,!(b[3]&(1<<i)))});
+    const inc=(h.match(/class="inc"/g)||[]).length;
+    $('#ready').innerHTML=`<div class="mon">${h}</div><p class="hint ${inc?'warn':''}">${inc?inc+' monitor'+(inc>1?'s':'')+' not finished yet. Normal driving (mixed city and highway over a few days) completes them.':'All supported monitors are complete.'}</p>`;
+    renderMil();
+  }catch(e){}
+  function row(n,done){return `<span>${n}</span><span class="${done?'ok':'inc'}">${done?'Complete':'Incomplete'}</span>`}
+}
+async function pollLoop(){
+  let i=0,cyc=0;
+  try{
+    while(S.connected){
+      if(!S.polling){await sleep(200);continue}
+      for(const p of S.plan.fast)await readPid(p);
+      const sl=S.plan.slow;
+      if(sl.length){const set=new Set([sl[i%sl.length],sl[(i+1)%sl.length],sl[(i+2)%sl.length]]);i+=3;for(const p of set)await readPid(p)}
+      if(cyc%8===0)await readVolt();
+      if(cyc%60===59)await readStatus();
+      cyc++;
+      if(S.rec)S.log.push(snapshot());
+      if(S.conn&&S.conn.demo)await sleep(60);
+      schedule();
+    }
+  }catch(e){}
+}
+
+/* ---------- Units ---------- */
+const spd=v=>S.units.speed==='mph'?v*0.621371:v;
+const tmp=v=>S.units.temp==='f'?v*9/5+32:v;
+const spdU=()=>S.units.speed==='mph'?'mph':'km/h',tmpU=()=>S.units.temp==='f'?'°F':'°C';
+function fmtPid(p,v){
+  const d=PIDS[p];if(v==null||isNaN(v))return null;
+  if(d.t==='temp')return [Math.round(tmp(v)),tmpU()];
+  if(d.t==='speed')return [Math.round(spd(v)),spdU()];
+  return [(d.d?v.toFixed(d.d):Math.round(v)),d.u];
+}
+
+/* ---------- Gauges ---------- */
+function gauge(el,o){
+  const cx=100,cy=100,r=84,A0=135,SW=270;
+  const ang=v=>A0+SW*Math.min(1,Math.max(0,v/o.max));
+  const P=(a,rr)=>[+(cx+rr*Math.cos(a*Math.PI/180)).toFixed(2),+(cy+rr*Math.sin(a*Math.PI/180)).toFixed(2)];
+  const arc=(a1,a2,rr)=>{const [x1,y1]=P(a1,rr),[x2,y2]=P(a2,rr);return `M${x1} ${y1}A${rr} ${rr} 0 ${a2-a1>180?1:0} 1 ${x2} ${y2}`};
+  let s=`<path d="${arc(A0,A0+SW,r)}" class="g-track"/>`;
+  if(o.red)s+=`<path d="${arc(ang(o.red),A0+SW,r)}" class="g-red"/>`;
+  const steps=Math.round(o.max/o.minor);
+  for(let k=0;k<=steps;k++){
+    const v=k*o.minor,maj=Math.abs(v/o.major-Math.round(v/o.major))<1e-6,a=ang(v);
+    const [x1,y1]=P(a,r-3),[x2,y2]=P(a,r-(maj?15:9));
+    s+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${maj?'g-maj':'g-min'}"/>`;
+    if(maj){const [tx,ty]=P(a,r-27);s+=`<text x="${tx}" y="${ty}" class="g-num">${o.fmt(v)}</text>`}
+  }
+  s+=`<g class="needle" style="transform:rotate(${A0}deg)"><line x1="${cx-14}" y1="${cy}" x2="${cx+r-8}" y2="${cy}"/></g><circle cx="${cx}" cy="${cy}" r="7" class="g-hub"/>`;
+  s+=`<text x="100" y="156" class="g-val">—</text><text x="100" y="174" class="g-unit">${esc(o.label)}</text>`;
+  el.innerHTML=`<svg viewBox="0 0 200 186" role="img" aria-label="${esc(o.label)}">${s}</svg>`;
+  const nd=el.querySelector('.needle'),tv=el.querySelector('.g-val');
+  return {set(v,t){nd.style.transform=`rotate(${v==null?A0:ang(v)}deg)`;tv.textContent=t}};
+}
+let gR,gS;
+function buildGauges(){
+  gR=gauge($('#gRpm'),{max:7000,major:1000,minor:250,red:6000,label:'RPM',fmt:v=>v/1000});
+  const mph=S.units.speed==='mph';
+  gS=gauge($('#gSpd'),mph?{max:140,major:20,minor:10,label:'MPH',fmt:v=>v}:{max:240,major:40,minor:10,label:'KM/H',fmt:v=>v});
+}
+
+/* ---------- Tiles, trims, O2 ---------- */
+function buildTiles(){
+  const ids=TILE_IDS.filter(p=>!S.sup.size||supHex(p)||['0F','04','11','10','0E'].includes(p));
+  $('#tiles').innerHTML=ids.map(p=>`<div class="tile" id="t${p}"><span class="lbl">${PIDS[p].n}</span><b>—</b></div>`).join('');
+}
+function buildO2(){
+  $('#o2').innerHTML=S.o2.length?S.o2.map(p=>`<div class="bar" id="o${p}"><span>${PIDS[p].n.slice(3)}</span><div class="track"><div class="fill" style="left:0;width:0"></div></div><span class="v">—</span></div>`).join('')
+    :'<p class="muted">This engine computer didn’t report any oxygen sensor readings.</p>';
+}
+const TRIMS=[['06','Short B1'],['07','Long B1'],['08','Short B2'],['09','Long B2']];
+$('#trims').innerHTML=TRIMS.map(([p,n])=>`<div class="bar" id="o${p}"><span>${n}</span><div class="track c"><div class="fill" style="left:50%;width:0"></div></div><span class="v">—</span></div>`).join('');
+function setBar(id,frac,txt,centered,color){
+  const el=document.getElementById(id);if(!el)return;
+  const f=el.querySelector('.fill');
+  if(frac==null){f.style.width='0';el.querySelector('.v').textContent='—';return}
+  if(centered){const w=Math.min(50,Math.abs(frac)*50);f.style.left=(frac<0?50-w:50)+'%';f.style.width=w+'%'}
+  else{f.style.left='0';f.style.width=Math.min(100,Math.max(0,frac*100))+'%'}
+  f.style.background=color||'var(--glow)';
+  el.querySelector('.v').textContent=txt;
+}
+
+/* ---------- Render ---------- */
+let raf=0;
+function schedule(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;render()})}
+function render(){
+  const V=S.vals;
+  gR.set(V['0C'],V['0C']!=null?Math.round(V['0C']):'—');
+  gS.set(V['0D']!=null?spd(V['0D']):null,V['0D']!=null?Math.round(spd(V['0D'])):'—');
+  $('#volt').textContent=S.volt!=null?S.volt.toFixed(1)+' V':'—';
+  $('#volt').style.color=S.volt==null?'':S.volt<11.8?'var(--bad)':S.volt<12.4?'var(--warn)':'';
+  const c=V['05'];$('#coolMid').textContent=c!=null?Math.round(tmp(c))+' '+tmpU():'—';
+  $('#coolMid').style.color=c!=null&&c>110?'var(--bad)':'';
+  for(const el of document.querySelectorAll('#tiles .tile')){
+    const p=el.id.slice(1),f=fmtPid(p,V[p]),b=el.querySelector('b');
+    const na=S.connected&&S.sup.size&&!supHex(p);
+    el.classList.toggle('na',!!na);
+    b.innerHTML=na?'Not reported':f?`${esc(f[0])}<small>${esc(f[1])}</small>`:'—';
+  }
+  for(const [p] of TRIMS){const v=V[p];setBar('o'+p,v==null?null:v/25,v==null?'':(v>0?'+':'')+v.toFixed(1)+'%',true,v!=null&&Math.abs(v)>10?'var(--warn)':null)}
+  for(const p of S.o2){const v=V[p];setBar('o'+p,v==null?null:v/1.0,v==null?'':v.toFixed(2)+' V',false)}
+  trimHint();
+  drawChart();
+  $('#recInfo').textContent=S.rec?`Recording… ${S.log.length} samples`:S.log.length?`${S.log.length} samples recorded. Tap “${APP?'Share CSV':'Save CSV'}” to ${APP?'save or send':'download'} them.`:'Recording saves every reading to a spreadsheet file you can share with a mechanic.';
+}
+function trimHint(){
+  const V=S.vals,t1=V['06']!=null&&V['07']!=null?V['06']+V['07']:null,t2=V['08']!=null&&V['09']!=null?V['08']+V['09']:null;
+  const el=$('#trimHint');let m='Fuel trims show how much the engine computer is adding (+) or removing (−) fuel. Within ±10% is normal.',w=false;
+  if(t1!=null&&t2!=null){
+    const L1=t1>10,L2=t2>10,R1=t1<-10,R2=t2<-10;
+    if(L1&&L2){m=`Both banks are adding fuel (B1 ${t1.toFixed(0)}%, B2 ${t2.toFixed(0)}%). Both banks running lean usually means unmetered air getting in (a vacuum or intake leak), a dirty or failing MAF sensor, or low fuel pressure. Check at idle and at 2,500 rpm. If the trims fall at higher rpm, a vacuum leak is the likely cause.`;w=true}
+    else if(R1&&R2){m=`Both banks are removing fuel (B1 ${t1.toFixed(0)}%, B2 ${t2.toFixed(0)}%). Both banks running rich can point to a MAF sensor reading high, high fuel pressure or leaking injectors.`;w=true}
+    else if(L1||L2){m=`Only bank ${L1?1:2} is running lean (${(L1?t1:t2).toFixed(0)}%). A problem on one bank points to something on that side: a vacuum leak, an injector, or an exhaust leak ahead of that O2 sensor.`;w=true}
+    else if(R1||R2){m=`Only bank ${R1?1:2} is running rich (${(R1?t1:t2).toFixed(0)}%). Check that side’s injectors and O2 sensor.`;w=true}
+    else m=`Trims look normal (B1 ${t1>0?'+':''}${t1.toFixed(0)}%, B2 ${t2>0?'+':''}${t2.toFixed(0)}%). Bank 1 is the side with cylinder 1.`;
+  }
+  el.textContent=m;el.className='hint'+(w?' warn':'');
+}
+function renderMil(){
+  const m=S.mil,el=$('#mil');
+  el.classList.toggle('lit',!!(m&&m.on));
+  $('#milTxt').textContent=!m?'—':m.on?`ON · ${m.n} code${m.n===1?'':'s'}`:m.n?`Off · ${m.n} stored`:'Off';
+}
+
+/* ---------- History + chart ---------- */
+function pushHist(k,v){const a=S.hist[k]||(S.hist[k]=[]);a.push([performance.now(),v]);while(a.length&&a[0][0]<performance.now()-65000)a.shift()}
+function seriesList(){
+  const l=[['0C','RPM'],['0D','Speed'],['05','Coolant temp'],['11','Throttle'],['04','Engine load'],['10','Mass airflow'],['06','Short trim B1'],['08','Short trim B2'],['07','Long trim B1'],['09','Long trim B2'],['0E','Timing advance'],['0F','Intake air temp']];
+  for(const p of S.o2)l.push([p,PIDS[p].n]);
+  l.push(['volt','Battery voltage']);
+  return l.filter(([k])=>k==='volt'||!S.sup.size||supHex(k));
+}
+function buildSeries(){
+  const sel=$('#series'),cur=sel.value||'0C';
+  sel.innerHTML=seriesList().map(([k,n])=>`<option value="${k}">${esc(n)}</option>`).join('');
+  sel.value=[...sel.options].some(o=>o.value===cur)?cur:'0C';
+}
+const cv=$('#chart');
+function drawChart(){
+  const k=$('#series').value||'0C',W=cv.clientWidth,H=cv.clientHeight,dpr=window.devicePixelRatio||1;
+  if(!W||!H)return;
+  if(cv.width!==Math.round(W*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  const conv=k==='volt'?(v=>v):PIDS[k].t==='temp'?tmp:PIDS[k].t==='speed'?spd:(v=>v);
+  const unit=k==='volt'?'V':PIDS[k].t==='temp'?tmpU():PIDS[k].t==='speed'?spdU():PIDS[k].u;
+  const now=performance.now(),pts=(S.hist[k]||[]).filter(p=>p[0]>now-60000).map(p=>[p[0],conv(p[1])]);
+  const L=46,R=10,T=24,B=26,pw=W-L-R,ph=H-T-B;
+  g.font='12px Barlow, sans-serif';g.fillStyle='#8d98a4';g.strokeStyle='#262c33';g.lineWidth=1;
+  if(!pts.length){g.textAlign='center';g.fillText(S.connected?'Waiting for data…':'Connect an adapter or start demo mode',W/2,H/2);return}
+  let lo=Math.min(...pts.map(p=>p[1])),hi=Math.max(...pts.map(p=>p[1]));
+  if(/^0[6-9]$/.test(k)){const m=Math.max(15,Math.abs(lo),Math.abs(hi));lo=-m;hi=m}
+  if(hi-lo<1e-6){hi+=1;lo-=1}
+  const pad=(hi-lo)*0.1;lo-=pad;hi+=pad;
+  const y=v=>T+ph-(v-lo)/(hi-lo)*ph,x=t=>L+pw-(now-t)/60000*pw;
+  g.textAlign='right';g.textBaseline='middle';
+  for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4,yy=y(v);g.beginPath();g.moveTo(L,yy);g.lineTo(W-R,yy);g.stroke();g.fillText(Math.abs(hi-lo)<5&&Math.abs(hi)<100?v.toFixed(2):Math.abs(hi-lo)<50?v.toFixed(1):Math.round(v),L-6,yy)}
+  g.textAlign='center';g.textBaseline='top';
+  const step=W<520?30:15;for(let s=0;s<=60;s+=step)g.fillText(s?`-${s}s`:'now',x(now-s*1000),H-B+8);
+  g.textAlign='left';g.fillText(unit||'',4,0);
+  g.strokeStyle='#56c8ff';g.lineWidth=2;g.lineJoin='round';g.beginPath();
+  pts.forEach((p,i)=>i?g.lineTo(x(p[0]),y(p[1])):g.moveTo(x(p[0]),y(p[1])));g.stroke();
+}
+const ro=new ResizeObserver(()=>drawChart());ro.observe(cv);
+$('#series').addEventListener('change',drawChart);
+
+/* ---------- Trouble codes ---------- */
+function decodeDTC(h){const a=parseInt(h.slice(0,2),16);return 'PCBU'[a>>6]+((a>>4)&3)+(a&15).toString(16).toUpperCase()+h.slice(2,4)}
+function parseDTCs(r,m){
+  let ls=lines(r);
+  if(ls.some(l=>/^[0-9A-F]:/.test(l)))ls=[ls.filter(l=>/^[0-9A-F]:/.test(l)).map(l=>l.slice(2)).join('')];
+  const out=new Set();
+  for(const l of ls){
+    if(!l.startsWith(m))continue;
+    let d=l.slice(2);if(S.isCAN)d=d.slice(2);
+    for(let i=0;i+4<=d.length;i+=4){const c=d.slice(i,i+4);if(c!=='0000'&&/^[0-9A-F]{4}$/.test(c))out.add(decodeDTC(c))}
+  }
+  return [...out];
+}
+async function readCodes(){
+  if(!S.connected)return;
+  $('#btCodes').disabled=true;$('#codes').innerHTML='<p class="muted">Reading…</p>';
+  try{
+    await readStatus();
+    const st=parseDTCs(await send('03',6000),'43'),pd=parseDTCs(await send('07',6000),'47').filter(c=>!st.includes(c));
+    const li=(c,cls)=>`<li class="${cls}"><code>${c}</code><span>${esc(dtcText(c))}<small>${cls?'Pending':'Stored'}</small></span></li>`;
+    $('#codes').innerHTML=st.length||pd.length?`<ul class="codes">${st.map(c=>li(c,'')).join('')}${pd.map(c=>li(c,'pend')).join('')}</ul>`
+      :'<p class="ok">No stored or pending engine codes.</p>';
+  }catch(e){$('#codes').innerHTML=`<p class="inc">Couldn’t read codes: ${esc(e.message)}</p>`}
+  $('#btCodes').disabled=!S.connected;
+}
+async function readFreeze(){
+  const el=$('#freeze');el.innerHTML='<p class="muted">Reading freeze frame…</p>';
+  try{
+    const l=lines(await send('020200',5000)).find(l=>l.startsWith('420200'));
+    if(!l||l.slice(6,10)==='0000'||l.length<10){el.innerHTML='<p class="muted" style="margin-top:12px">No freeze frame stored.</p>';return}
+    const code=decodeDTC(l.slice(6,10));let rows='';
+    for(const p of ['0C','0D','05','04','11','06','07','08','09','0F','10']){
+      if(!supHex(p))continue;
+      const fl=lines(await send('02'+p+'00')).find(x=>x.startsWith('42'+p+'00'));
+      if(!fl)continue;const b=bytes(fl.slice(6));if(!b.length)continue;
+      const f=fmtPid(p,PIDS[p].f(b));if(f)rows+=`<dt>${PIDS[p].n}</dt><dd>${esc(f[0])} ${esc(f[1])}</dd>`;
+    }
+    el.innerHTML=`<h3 style="margin:18px 0 8px;font-size:17px">Freeze frame · set by ${code}</h3><dl class="info">${rows||'<dt>Data</dt><dd>None reported</dd>'}</dl><p class="hint">Conditions at the moment the code was stored.</p>`;
+  }catch(e){el.innerHTML=`<p class="inc">Couldn’t read freeze frame: ${esc(e.message)}</p>`}
+}
+async function clearCodes(){
+  closeModal();
+  try{
+    const r=await send('04',8000);
+    if(!lines(r).some(l=>l.startsWith('44')))throw new Error(r||'no confirmation');
+    $('#freeze').innerHTML='';await readCodes();
+  }catch(e){$('#codes').innerHTML=`<p class="inc">Clear failed: ${esc(e.message)}. Try with the engine off and the ignition on.</p>`}
+}
+function openModal(){$('#modal').classList.add('open');$('#mCancel').focus()}
+function closeModal(){$('#modal').classList.remove('open')}
+
+/* ---------- Recording ---------- */
+const COLS=[['0C','rpm'],['0D','speed_kmh'],['05','coolant_c'],['0F','intake_c'],['04','load_pct'],['11','throttle_pct'],['10','maf_gs'],['0E','timing_deg'],['06','stft_b1'],['07','ltft_b1'],['08','stft_b2'],['09','ltft_b2'],['14','o2_b1s1'],['15','o2_b1s2'],['18','o2_b2s1'],['19','o2_b2s2']];
+function snapshot(){const d=new Date();return [d.toLocaleTimeString([], {hour12:false})+'.'+String(d.getMilliseconds()).padStart(3,'0'),...COLS.map(([p])=>S.vals[p]!=null?+S.vals[p].toFixed(3):''),S.volt??'']}
+function csv(){return ['time,'+COLS.map(c=>c[1]).join(',')+',battery_v',...S.log.map(r=>r.join(','))].join('\n')}
+$('#btRec').addEventListener('click',()=>{S.rec=!S.rec;if(S.rec)S.log=[];$('#btRec').textContent=S.rec?'Stop recording':'Start recording';$('#btCsv').disabled=$('#btCopy').disabled=S.rec||!S.log.length;render()});
+$('#btCopy').addEventListener('click',async()=>{try{if(APP)window.AndroidOBD.copyText(csv());else await navigator.clipboard.writeText(csv());$('#recInfo').textContent='Copied '+S.log.length+' samples. Paste them into a spreadsheet or a message.'}catch(e){$('#recInfo').textContent='Copy was blocked by this browser.'}});
+$('#btCsv').addEventListener('click',()=>{
+  const d=new Date(),p=n=>String(n).padStart(2,'0');
+  const a=document.createElement('a');if(!APP)a.href=URL.createObjectURL(new Blob([csv()],{type:'text/csv'}));
+  const fname=`rangerover-obd-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.csv`;
+  if(APP){window.AndroidOBD.shareFile(fname,csv());return}
+  a.download=fname;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+});
+
+/* ---------- Wiring ---------- */
+function unitsLabel(){$('#btUnits').textContent=S.units.speed==='mph'?'Units: mph · °F':'Units: km/h · °C'}
+$('#btUnits').addEventListener('click',()=>{S.units=S.units.speed==='mph'?{speed:'kmh',temp:'c'}:{speed:'mph',temp:'f'};try{localStorage.setItem('rr-obd-units',JSON.stringify(S.units))}catch(e){}unitsLabel();buildGauges();render()});
+$('#btBle').addEventListener('click',()=>connect('ble'));
+$('#btUsb').addEventListener('click',()=>connect('usb'));
+$('#btDemo').addEventListener('click',()=>connect('demo'));
+$('#btDisc').addEventListener('click',()=>disconnect());
+$('#btCodes').addEventListener('click',readCodes);
+$('#btFreeze').addEventListener('click',readFreeze);
+$('#btClear').addEventListener('click',openModal);
+$('#mCancel').addEventListener('click',closeModal);
+$('#mOk').addEventListener('click',clearCodes);
+$('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+
+const bt='bluetooth' in navigator,se='serial' in navigator,note=$('#envNote');
+if(APP){$('#btCsv').textContent='Share CSV'}
+else if(!window.isSecureContext){note.hidden=false;note.textContent='This page must be opened over https:// (or as a local file in desktop Chrome) for Bluetooth and USB to work. Demo mode still works.'}
+else if(!bt&&!se){note.hidden=false;note.textContent='This browser can’t connect to OBD2 adapters. Use Chrome on Android, Chrome or Edge on a computer, or Bluefy on iPhone. Demo mode still works.'}
+else if(!bt){note.hidden=false;note.textContent='Bluetooth isn’t available in this browser. USB adapters will still work.'}
+unitsLabel();buildGauges();buildTiles();buildSeries();setButtons();render();
+}
+</script>
+</body>
+</html>

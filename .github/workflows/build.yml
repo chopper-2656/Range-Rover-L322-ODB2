@@ -1,0 +1,49 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+
+      - name: Build signed APK
+        run: gradle --no-daemon :app:assembleRelease
+
+      - name: Name the APK
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/RangeRoverOBD2-1.0.${GITHUB_RUN_NUMBER}.apk"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RangeRoverOBD2-apk
+          path: dist/*.apk
+
+      # Keep one "latest" release whose download link never changes.
+      - name: Publish as the latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/*.apk \
+            --title "Range Rover OBD2 · build ${GITHUB_RUN_NUMBER}" \
+            --notes "Download the .apk below on your Android phone and open it to install. Built from ${GITHUB_SHA::7}." \
+            --latest

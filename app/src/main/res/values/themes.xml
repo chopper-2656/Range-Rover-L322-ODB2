@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:colorAccent">@color/glow</item>
+        <item name="android:colorPrimary">@color/bg</item>
+    </style>
+    <style name="DialogTheme" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/glow</item>
+    </style>
+    <color name="bg">#0D1013</color>
+    <color name="glow">#56C8FF</color>
+    <color name="icon_bg">#161A1F</color>
+</resources>
